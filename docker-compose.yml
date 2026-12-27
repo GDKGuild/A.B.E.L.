@@ -1,0 +1,26 @@
+services:
+  abel:
+    build: .
+    container_name: abel-music-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_PATH: /app/data/abel.db
+      MUSIC_DIRS: /music
+      YTDLP_JS_RUNTIME: node
+    volumes:
+      - ./data:/app/data
+      - ${HOST_MUSIC_DIR:-./music}:/music:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  # Optional: uncomment only if running on a datacenter VPS IP that hits YouTube HTTP 403 PO-token checks.
+  # Then set YTDLP_POT_PROVIDER_URL=http://bgutil-pot:4416 in .env.
+  # bgutil-pot:
+  #   image: brainicism/bgutil-ytdlp-pot-provider
+  #   container_name: abel-pot-provider
+  #   restart: unless-stopped
+  #   init: true
