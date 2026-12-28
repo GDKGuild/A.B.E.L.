@@ -71,7 +71,10 @@ async function runBootSelfChecks(config: AppConfig, logger: Logger): Promise<voi
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const logger = createLogger(config.logLevel);
+  const logger = createLogger(config.logLevel, {
+    format: config.logFormat,
+    timezone: config.timezone,
+  });
 
   // Elevate bot process priority so the 20ms voice Opus/DAVE loop preempts yt-dlp queue loaders.
   try {

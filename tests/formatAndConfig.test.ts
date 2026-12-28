@@ -33,6 +33,24 @@ describe('Formatting helpers and environment config validation', () => {
     });
     expect(valid.discordClientId).toBe('123456789012345678');
     expect(valid.maxPlaylistImport).toBe(100);
+    expect(valid.logFormat).toBe('pretty');
+
+    const jsonLogs = loadConfig({
+      DISCORD_TOKEN: 'secret-token',
+      DISCORD_CLIENT_ID: '123456789012345678',
+      LOG_FORMAT: 'json',
+      TIMEZONE: 'UTC +8',
+    });
+    expect(jsonLogs.logFormat).toBe('json');
+    expect(jsonLogs.timezone).toBe('UTC +8');
+
+    expect(() =>
+      loadConfig({
+        DISCORD_TOKEN: 'secret-token',
+        DISCORD_CLIENT_ID: '123456789012345678',
+        TIMEZONE: 'Not/A_Timezone',
+      }),
+    ).toThrow(ConfigError);
 
     expect(() =>
       loadConfig({

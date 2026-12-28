@@ -2,7 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { DEFAULT_MESSAGE_PREFIXES } from './discord/messageShortcuts.js';
 import { ConfigError } from './errors.js';
-import type { LogLevel } from './logger.js';
+import { isValidLogTimezone, type LogFormat, type LogLevel } from './logger.js';
 
 const snowflakeSchema = z
   .string()
@@ -45,6 +45,11 @@ const envSchema = z
       .transform((value) => value === 'true'),
     MESSAGE_PREFIXES: optionalNonEmpty,
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+    LOG_FORMAT: z.enum(['pretty', 'json']).default('pretty'),
+    TIMEZONE: optionalNonEmpty.refine((value) => !value || isValidLogTimezone(value), {
+      message:
+        'TIMEZONE must be a valid IANA timezone (e.g. Asia/Manila) or UTC offset (e.g. UTC+8, UTC-05:30)',
+    }),
     DEV_GUILD_ID: optionalNonEmpty.pipe(snowflakeSchema.optional()),
   })
   .superRefine((data, ctx) => {
@@ -77,6 +82,8 @@ export interface AppConfig {
   enableMessageShortcuts: boolean;
   messagePrefixes: string[];
   logLevel: LogLevel;
+  logFormat: LogFormat;
+  timezone?: string;
   devGuildId?: string;
 }
 
@@ -137,6 +144,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     enableMessageShortcuts: data.ENABLE_MESSAGE_SHORTCUTS,
     messagePrefixes: parseMessagePrefixes(data.MESSAGE_PREFIXES),
     logLevel: data.LOG_LEVEL,
+    logFormat: data.LOG_FORMAT,
+    timezone: data.TIMEZONE,
     devGuildId: data.DEV_GUILD_ID,
   };
 }

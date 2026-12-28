@@ -128,15 +128,16 @@ export function createDiscordClient(ctx: CommandContext): Client {
       }
     } catch (error: unknown) {
       if (error instanceof AbelError) {
-        ctx.logger.warn(
-          {
-            code: error.code,
-            guildId: interaction.guildId,
-            userId: interaction.user.id,
-            err: error,
-          },
-          error.message,
-        );
+        const logContext: Record<string, unknown> = {
+          code: error.code,
+          guildId: interaction.guildId,
+          userId: interaction.user.id,
+        };
+        if (error.cause instanceof Error && error.cause.message !== error.message) {
+          logContext.cause = error.cause.message;
+        }
+        ctx.logger.warn(logContext, error.message);
+        ctx.logger.debug({ ...logContext, err: error }, 'Handled interaction error stack');
         await sendInteractionError(interaction, error.userMessage, ctx.logger);
         return;
       }

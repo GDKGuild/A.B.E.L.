@@ -87,6 +87,8 @@ HOST_MUSIC_DIR=/path/to/music docker compose up -d --build
 | `ENABLE_MESSAGE_SHORTCUTS`                          |    No    | `true`              | Enable prefix and `@mention`/reply queueing shortcuts.                                                    |
 | `MESSAGE_PREFIXES`                                  |    No    | _(built-in)_        | Comma-separated custom prefix list overriding the built-in prefixes.                                      |
 | `LOG_LEVEL`                                         |    No    | `info`              | Pino log level (`fatal`, `error`, `warn`, `info`, `debug`, `trace`).                                      |
+| `LOG_FORMAT`                                        |    No    | `pretty`            | Terminal log format: `pretty` (structured human-readable) or `json` (raw NDJSON for log pipelines).       |
+| `TIMEZONE`                                          |    No    | _(system local)_    | Timezone for `pretty` log timestamps (IANA name like `Asia/Manila` or UTC offset like `UTC+8`, `UTC-5`).  |
 | `DEV_GUILD_ID`                                      |    No    | _(empty)_           | Register slash commands to a single server instantly instead of globally.                                 |
 
 ## Quick Queue Shortcuts
