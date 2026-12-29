@@ -71,7 +71,7 @@ export const libraryCommand: SlashCommandDefinition = {
 
     if (subcommand === 'scan') {
       const settings = getGuildSettings(ctx.db, guildId);
-      requireDjAccess(member, null, settings, 'trigger a library scan');
+      requireDjAccess(member, settings, 'trigger a library scan', { hostRestricted: true });
       ctx.cooldowns.checkAndRecord('library-scan', interaction.user.id, 60_000);
 
       const full = interaction.options.getBoolean('full') ?? false;

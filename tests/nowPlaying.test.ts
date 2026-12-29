@@ -41,6 +41,7 @@ function makeSnapshot(overrides: Partial<ControllerSnapshot> = {}): ControllerSn
     isMuted: false,
     positionMs: 30_000,
     isPaused: false,
+    sessionDjUserId: null,
     ...overrides,
   };
 }

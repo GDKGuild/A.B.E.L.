@@ -107,7 +107,7 @@ In addition to `/play` (which accepts local autocomplete picks, plain queries, Y
 | **Queue & History** | `/queue` _(paginated)_, `/remove`, `/move`, `/clear`, `/history`                                                                                                                                                  |
 | **Local Library**   | `/library search`, `/library scan`, `/library stats`, `/library info`                                                                                                                                             |
 | **Playlists**       | `/playlist save`, `/playlist load`, `/playlist list`, `/playlist delete`                                                                                                                                          |
-| **Server Settings** | `/settings view`, `/settings set` _(DJ role, default volume, 5-min default idle disconnect, empty-VC timeout, local preference, ReplayGain, queue cap)_                                                           |
+| **Server Settings** | `/settings view`, `/settings set` _(permission mode: `open`/`strict`/`session_dj`, DJ role, default volume, 5-min default idle disconnect, empty-VC timeout, local preference, ReplayGain, queue cap)_            |
 | **General**         | `/about`                                                                                                                                                                                                          |
 
 ## Notes on DAVE E2EE & Spotify

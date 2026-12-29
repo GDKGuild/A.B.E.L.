@@ -5,7 +5,12 @@ import { PlaybackError } from '../../errors.js';
 import type { SlashCommandDefinition } from '../context.js';
 import { formatDuration, parseTimestampToMs } from '../format.js';
 import { buildNowPlayingButtons, buildNowPlayingEmbed } from '../nowPlaying.js';
-import { requireDjAccess, requireGuildContext, requireSameVoiceChannel } from '../permissions.js';
+import {
+  hasDjAccess,
+  requireDjAccess,
+  requireGuildContext,
+  requireSameVoiceChannel,
+} from '../permissions.js';
 
 export const pauseCommand: SlashCommandDefinition = {
   data: new SlashCommandBuilder().setName('pause').setDescription('Pause current playback'),
@@ -70,8 +75,18 @@ export const skipCommand: SlashCommandDefinition = {
 
     const count = interaction.options.getInteger('count') ?? 1;
     if (count > 1) {
+      const snap = controller.getSnapshot();
+      const affected = [
+        ...(snap.currentTrack ? [snap.currentTrack] : []),
+        ...snap.queue.slice(0, count - 1),
+      ];
+      const ownsAll = affected.length > 0 && affected.every((t) => t.requestedBy === member.id);
       const settings = getGuildSettings(ctx.db, guildId);
-      requireDjAccess(member, vc, settings, 'skip multiple tracks');
+      requireDjAccess(member, settings, 'skip multiple tracks', {
+        channel: vc,
+        sessionDjUserId: snap.sessionDjUserId,
+        ownsTarget: ownsAll,
+      });
     }
 
     await interaction.deferReply();
@@ -102,8 +117,40 @@ export const stopCommand: SlashCommandDefinition = {
       return;
     }
 
+    const snap = controller.getSnapshot();
     const settings = getGuildSettings(ctx.db, guildId);
-    requireDjAccess(member, vc, settings, 'stop playback for everyone');
+    const requestedCurrent = snap.currentTrack?.requestedBy === member.id;
+    const ownsEntireQueue =
+      (!snap.currentTrack || requestedCurrent) &&
+      snap.queue.every((track) => track.requestedBy === member.id);
+
+    const canStopAll = hasDjAccess(member, settings, {
+      channel: vc,
+      sessionDjUserId: snap.sessionDjUserId,
+      ownsTarget: ownsEntireQueue,
+    });
+
+    if (!canStopAll) {
+      // If the member requested the currently playing song while others have tracks queued,
+      // cancel only their song instead of blocking them or wiping other users' tracks.
+      if (requestedCurrent && snap.queue.length > 0) {
+        await interaction.deferReply();
+        const skipped = await controller.skip(1);
+        const nextLine = skipped.nextTrack
+          ? ` Next up: **${skipped.nextTrack.title}** — ${skipped.nextTrack.artist}`
+          : '';
+        await interaction.editReply(
+          `Canceled your track (other users still have songs queued).${nextLine}`,
+        );
+        return;
+      }
+
+      requireDjAccess(member, settings, 'stop playback for everyone', {
+        channel: vc,
+        sessionDjUserId: snap.sessionDjUserId,
+        ownsTarget: ownsEntireQueue,
+      });
+    }
 
     await interaction.deferReply();
     await controller.stop();

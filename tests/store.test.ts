@@ -27,20 +27,24 @@ describe('SQLite store (guild settings, playlists, history)', () => {
     const initial = getGuildSettings(ctx.db, guildId);
     expect(initial.defaultVolume).toBe(DEFAULT_GUILD_SETTINGS.defaultVolume);
     expect(initial.idleTimeoutSec).toBe(300);
+    expect(initial.permissionMode).toBe('open');
     expect(initial.preferLocal).toBe(true);
 
     const updated = updateGuildSettings(ctx.db, guildId, {
       defaultVolume: 65,
+      permissionMode: 'session_dj',
       preferLocal: false,
       djRoleId: '222222222222222222',
     });
     expect(updated.defaultVolume).toBe(65);
+    expect(updated.permissionMode).toBe('session_dj');
     expect(updated.preferLocal).toBe(false);
     expect(updated.djRoleId).toBe('222222222222222222');
     expect(updated.maxQueueSize).toBe(DEFAULT_GUILD_SETTINGS.maxQueueSize);
 
     const reloaded = getGuildSettings(ctx.db, guildId);
     expect(reloaded.defaultVolume).toBe(65);
+    expect(reloaded.permissionMode).toBe('session_dj');
     expect(reloaded.djRoleId).toBe('222222222222222222');
   });
 

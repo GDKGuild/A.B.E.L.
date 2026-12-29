@@ -573,4 +573,29 @@ describe('GuildAudioController state machine, reaping & circuit breaker', () => 
 
     controller.destroy();
   });
+
+  it('tracks sessionDjUserId across quick leave/rejoin and clears it on stop', async () => {
+    const { controller } = setupController();
+    const first = makeTrack('1', 'Starter Song');
+    first.requestedBy = '100000000000000001';
+    const second = makeTrack('2', 'Follow-up Song');
+    second.requestedBy = '200000000000000002';
+
+    await controller.enqueue([first]);
+    expect(controller.getSnapshot().sessionDjUserId).toBe('100000000000000001');
+
+    // Another member queues a song -> original session starter remains Session DJ.
+    await controller.enqueue([second]);
+    expect(controller.getSnapshot().sessionDjUserId).toBe('100000000000000001');
+
+    // Quick leave (0 humans -> auto-pause) and prompt return (1 human -> auto-resume) preserves Session DJ.
+    controller.handleVoiceChannelOccupancy(0);
+    await new Promise((r) => setTimeout(r, 15));
+    controller.handleVoiceChannelOccupancy(1);
+    await new Promise((r) => setTimeout(r, 15));
+    expect(controller.getSnapshot().sessionDjUserId).toBe('100000000000000001');
+
+    await controller.stop();
+    expect(controller.getSnapshot().sessionDjUserId).toBeNull();
+  });
 });

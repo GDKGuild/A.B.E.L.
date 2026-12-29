@@ -1,7 +1,12 @@
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
+import type { PermissionMode } from '../../db/schema.js';
 import { getGuildSettings, updateGuildSettings, type GuildSettingsPatch } from '../../db/store.js';
 import type { SlashCommandDefinition } from '../context.js';
-import { requireAdminAccess, requireGuildContext } from '../permissions.js';
+import {
+  formatPermissionModeLabel,
+  requireAdminAccess,
+  requireGuildContext,
+} from '../permissions.js';
 
 export const settingsCommand: SlashCommandDefinition = {
   data: new SlashCommandBuilder()
@@ -15,6 +20,19 @@ export const settingsCommand: SlashCommandDefinition = {
         .addRoleOption((opt) => opt.setName('dj_role').setDescription('Role granted DJ controls'))
         .addBooleanOption((opt) =>
           opt.setName('clear_dj_role').setDescription('Remove the configured DJ role'),
+        )
+        .addStringOption((opt) =>
+          opt
+            .setName('permission_mode')
+            .setDescription('Who can use DJ-level playback/queue controls')
+            .addChoices(
+              { name: 'Open (everyone in VC when no DJ role is set)', value: 'open' },
+              { name: 'Strict (DJ / Admin / sole listener + own tracks)', value: 'strict' },
+              {
+                name: 'Session DJ (playback starter / DJ / Admin + own tracks)',
+                value: 'session_dj',
+              },
+            ),
         )
         .addIntegerOption((opt) =>
           opt
@@ -72,7 +90,8 @@ export const settingsCommand: SlashCommandDefinition = {
         .setTitle('A.B.E.L. Server Settings')
         .setDescription(
           [
-            `DJ Role: ${s.djRoleId ? `<@&${s.djRoleId}>` : '`None (Admins / Sole Listener)`'}`,
+            `Permission Mode: \`${formatPermissionModeLabel(s.permissionMode)}\``,
+            `DJ Role: ${s.djRoleId ? `<@&${s.djRoleId}>` : '`None`'}`,
             `Default Volume: \`${s.defaultVolume}%\``,
             `Idle Disconnect: \`${s.idleTimeoutSec}s\` · Empty VC Disconnect: \`${s.emptyVcTimeoutSec}s\``,
             `Prefer Local Library: \`${s.preferLocal ? 'On' : 'Off'}\``,
@@ -91,6 +110,9 @@ export const settingsCommand: SlashCommandDefinition = {
     const patch: GuildSettingsPatch = {};
     const djRole = interaction.options.getRole('dj_role');
     const clearDjRole = interaction.options.getBoolean('clear_dj_role');
+    const permissionMode = interaction.options.getString(
+      'permission_mode',
+    ) as PermissionMode | null;
     const defaultVolume = interaction.options.getInteger('default_volume');
     const idleTimeoutSec = interaction.options.getInteger('idle_timeout_sec');
     const emptyVcTimeoutSec = interaction.options.getInteger('empty_vc_timeout_sec');
@@ -101,6 +123,7 @@ export const settingsCommand: SlashCommandDefinition = {
 
     if (clearDjRole) patch.djRoleId = null;
     else if (djRole) patch.djRoleId = djRole.id;
+    if (permissionMode !== null) patch.permissionMode = permissionMode;
     if (defaultVolume !== null) patch.defaultVolume = defaultVolume;
     if (idleTimeoutSec !== null) patch.idleTimeoutSec = idleTimeoutSec;
     if (emptyVcTimeoutSec !== null) patch.emptyVcTimeoutSec = emptyVcTimeoutSec;
@@ -122,7 +145,7 @@ export const settingsCommand: SlashCommandDefinition = {
       ctx.audio.get(guildId)?.refreshIdleTimerIfIdle();
     }
     await interaction.reply(
-      `Updated server settings (Vol: \`${updated.defaultVolume}%\`, Idle Disconnect: \`${updated.idleTimeoutSec}s\`, Prefer Local: \`${updated.preferLocal ? 'On' : 'Off'}\`, Queue Cap: \`${updated.maxQueueSize}\`).`,
+      `Updated server settings (Mode: \`${updated.permissionMode}\`, Vol: \`${updated.defaultVolume}%\`, Idle Disconnect: \`${updated.idleTimeoutSec}s\`, Prefer Local: \`${updated.preferLocal ? 'On' : 'Off'}\`, Queue Cap: \`${updated.maxQueueSize}\`).`,
     );
   },
 };

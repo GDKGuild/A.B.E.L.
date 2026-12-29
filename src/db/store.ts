@@ -17,6 +17,7 @@ import {
 
 export const DEFAULT_GUILD_SETTINGS: Omit<GuildSettingsRow, 'guildId' | 'updatedAt'> = {
   djRoleId: null,
+  permissionMode: 'open',
   defaultVolume: 80,
   idleTimeoutSec: 300,
   emptyVcTimeoutSec: 60,
@@ -82,6 +83,7 @@ export function updateGuildSettings(
       target: guildSettings.guildId,
       set: {
         djRoleId: next.djRoleId,
+        permissionMode: next.permissionMode,
         defaultVolume: next.defaultVolume,
         idleTimeoutSec: next.idleTimeoutSec,
         emptyVcTimeoutSec: next.emptyVcTimeoutSec,

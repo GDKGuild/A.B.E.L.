@@ -14,6 +14,21 @@ export interface GuildAudioManagerDeps {
   callbacks?: ControllerCallbacks;
 }
 
+function countHumansInVoiceChannel(
+  guild: VoiceState['guild'],
+  channelId: string,
+  botUserId: string,
+): number {
+  let count = 0;
+  for (const state of guild.voiceStates.cache.values()) {
+    if (state.channelId !== channelId) continue;
+    if (state.id === botUserId) continue;
+    if (state.member?.user.bot) continue;
+    count += 1;
+  }
+  return count;
+}
+
 export class GuildAudioManager {
   private readonly controllers = new Map<string, GuildAudioController>();
 
@@ -71,7 +86,7 @@ export class GuildAudioManager {
       }
       if (oldState.channelId !== newState.channelId) {
         controller.updateVoiceChannelId(newState.channelId);
-        const humans = newState.channel?.members.filter((m) => !m.user.bot).size ?? 0;
+        const humans = countHumansInVoiceChannel(newState.guild, newState.channelId, botUserId);
         controller.handleVoiceChannelOccupancy(humans);
       }
       return;
@@ -81,16 +96,8 @@ export class GuildAudioManager {
     if (!botChannelId) return;
 
     if (oldState.channelId === botChannelId || newState.channelId === botChannelId) {
-      const channel =
-        newState.channelId === botChannelId
-          ? newState.channel
-          : oldState.channelId === botChannelId
-            ? oldState.channel
-            : null;
-      if (channel) {
-        const humans = channel.members.filter((m) => !m.user.bot).size;
-        controller.handleVoiceChannelOccupancy(humans);
-      }
+      const humans = countHumansInVoiceChannel(newState.guild, botChannelId, botUserId);
+      controller.handleVoiceChannelOccupancy(humans);
     }
   }
 

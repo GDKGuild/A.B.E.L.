@@ -14,7 +14,12 @@ import { getGuildSettings } from '../db/store.js';
 import { formatSourceBadge } from '../resolvers/types.js';
 import type { CommandContext } from './context.js';
 import { buildProgressBar, formatDuration, truncate } from './format.js';
-import { requireDjAccess, requireGuildContext, requireSameVoiceChannel } from './permissions.js';
+import {
+  hasDjAccess,
+  requireDjAccess,
+  requireGuildContext,
+  requireSameVoiceChannel,
+} from './permissions.js';
 
 const ACCENT_COLOR = 0x5865f2;
 const IDLE_COLOR = 0x4e5058;
@@ -450,9 +455,29 @@ export class NowPlayingManager {
 
     const vc = requireSameVoiceChannel(interaction, controller);
     const settings = getGuildSettings(ctx.db, guildId);
+    let stopCancelsOwnTrackOnly = false;
 
     if (action === 'stop') {
-      requireDjAccess(member, vc, settings, 'stop playback for everyone');
+      const requestedCurrent = currentSnap.currentTrack.requestedBy === member.id;
+      const ownsEntireQueue =
+        requestedCurrent && currentSnap.queue.every((track) => track.requestedBy === member.id);
+      const canStopAll = hasDjAccess(member, settings, {
+        channel: vc,
+        sessionDjUserId: currentSnap.sessionDjUserId,
+        ownsTarget: ownsEntireQueue,
+      });
+
+      if (!canStopAll) {
+        if (requestedCurrent && currentSnap.queue.length > 0) {
+          stopCancelsOwnTrackOnly = true;
+        } else {
+          requireDjAccess(member, settings, 'stop playback for everyone', {
+            channel: vc,
+            sessionDjUserId: currentSnap.sessionDjUserId,
+            ownsTarget: ownsEntireQueue,
+          });
+        }
+      }
     }
 
     // Keep current track playing and notify ephemerally when no previous or next track exists.
@@ -533,7 +558,15 @@ export class NowPlayingManager {
         await controller.cycleLoopMode();
         break;
       case 'stop':
-        await controller.stop();
+        if (stopCancelsOwnTrackOnly) {
+          await controller.skip(1);
+          await interaction.followUp({
+            content: 'Canceled your track (other users still have songs queued).',
+            flags: MessageFlags.Ephemeral,
+          });
+        } else {
+          await controller.stop();
+        }
         break;
       case 'vol_down':
         await controller.adjustVolume(-VOLUME_STEP);
@@ -549,8 +582,8 @@ export class NowPlayingManager {
     const updated = controller.getSnapshot();
     const isEnded = updated.state === 'IDLE' || updated.state === 'DISCONNECTED';
 
-    // When prev/skip switches to another track, publish() posts the new Now Playing card and disables this one.
-    if ((action === 'skip' || action === 'prev') && !isEnded) {
+    // When prev/skip (or requester-only stop) switches to another track, publish() posts the new Now Playing card and disables this one.
+    if ((action === 'skip' || action === 'prev' || stopCancelsOwnTrackOnly) && !isEnded) {
       const disabledRow = new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder()
           .setCustomId(`${NP_BUTTON_PREFIX}${guildId}:ended`)

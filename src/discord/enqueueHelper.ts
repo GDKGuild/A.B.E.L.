@@ -69,8 +69,16 @@ export function validateEnqueuePermissions(
   ctx.cooldowns.checkAndRecord('play', req.member.id, 3_000);
 
   const existingController = ctx.audio.get(req.guild.id);
-  if (req.playNext && existingController && existingController.getSnapshot().queue.length > 0) {
-    requireDjAccess(req.member, voiceChannel, settings, 'insert tracks at the front of the queue');
+  if (req.playNext && existingController) {
+    const snap = existingController.getSnapshot();
+    if (snap.queue.length > 0) {
+      const ownsAllQueued = snap.queue.every((track) => track.requestedBy === req.member.id);
+      requireDjAccess(req.member, settings, 'insert tracks at the front of the queue', {
+        channel: voiceChannel,
+        sessionDjUserId: snap.sessionDjUserId,
+        ownsTarget: ownsAllQueued,
+      });
+    }
   }
 
   return voiceChannel;

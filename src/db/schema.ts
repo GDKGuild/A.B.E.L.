@@ -54,9 +54,14 @@ export const spotifyResolutions = sqliteTable(
   ],
 );
 
+export type PermissionMode = 'open' | 'strict' | 'session_dj';
+
 export const guildSettings = sqliteTable('guild_settings', {
   guildId: text('guild_id').primaryKey(),
   djRoleId: text('dj_role_id'),
+  permissionMode: text('permission_mode', { enum: ['open', 'strict', 'session_dj'] })
+    .notNull()
+    .default('open'),
   defaultVolume: integer('default_volume').notNull().default(80),
   idleTimeoutSec: integer('idle_timeout_sec').notNull().default(300),
   emptyVcTimeoutSec: integer('empty_vc_timeout_sec').notNull().default(60),

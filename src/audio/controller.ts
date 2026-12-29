@@ -40,6 +40,7 @@ export interface ControllerSnapshot {
   isMuted: boolean;
   positionMs: number;
   isPaused: boolean;
+  sessionDjUserId: string | null;
 }
 
 export interface ControllerCallbacks {
@@ -125,6 +126,7 @@ export class GuildAudioController {
   private activeResolveAbort: AbortController | null = null;
   private queue: TrackRef[] = [];
   private previousTracks: TrackRef[] = [];
+  private sessionDjUserId: string | null = null;
 
   private loopMode: LoopMode = 'off';
   private volume: number;
@@ -334,6 +336,7 @@ export class GuildAudioController {
       isMuted: this.muted,
       positionMs: this.getPositionMs(),
       isPaused: this.state === 'PAUSED',
+      sessionDjUserId: this.sessionDjUserId,
     };
   }
 
@@ -463,6 +466,9 @@ export class GuildAudioController {
 
       if (startsImmediately) {
         const [first, ...rest] = accepted;
+        if (!this.sessionDjUserId && first) {
+          this.sessionDjUserId = first.requestedBy;
+        }
         if (rest.length > 0) {
           this.queue.push(...rest);
         }
@@ -1415,6 +1421,7 @@ export class GuildAudioController {
     this.currentTrack = null;
     this.queue = [];
     this.previousTracks = [];
+    this.sessionDjUserId = null;
     this.teardownConnectionOnly();
   }
 }

@@ -13,7 +13,12 @@ import { AuthorizationError } from '../../errors.js';
 import { localRowToTrackRef } from '../../resolvers/router.js';
 import type { TrackRef } from '../../resolvers/types.js';
 import type { SlashCommandDefinition } from '../context.js';
-import { hasDjAccess, requireGuildContext, requireSameVoiceChannel } from '../permissions.js';
+import {
+  hasExplicitDjRole,
+  isAdmin,
+  requireGuildContext,
+  requireSameVoiceChannel,
+} from '../permissions.js';
 
 function trackRefToPlaylistItem(track: TrackRef): NewPlaylistItemInput | null {
   if (track.origin === 'local' && track.localTrackId !== null) {
@@ -106,7 +111,8 @@ export const playlistCommand: SlashCommandDefinition = {
       if (
         existing &&
         existing.playlist.ownerUserId !== member.id &&
-        !hasDjAccess(member, null, settings)
+        !isAdmin(member) &&
+        !hasExplicitDjRole(member, settings)
       ) {
         throw new AuthorizationError(
           `Playlist **${existing.playlist.name}** belongs to another user. Only the owner or a DJ/Admin can overwrite it.`,
@@ -270,7 +276,11 @@ export const playlistCommand: SlashCommandDefinition = {
         return;
       }
 
-      if (existing.playlist.ownerUserId !== member.id && !hasDjAccess(member, null, settings)) {
+      if (
+        existing.playlist.ownerUserId !== member.id &&
+        !isAdmin(member) &&
+        !hasExplicitDjRole(member, settings)
+      ) {
         throw new AuthorizationError(
           'Only the playlist owner or a DJ/Admin can delete this playlist.',
         );

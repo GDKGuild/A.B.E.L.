@@ -160,10 +160,17 @@ export const removeCommand: SlashCommandDefinition = {
     }
 
     const position = interaction.options.getInteger('position', true);
-    const target = controller.getSnapshot().queue[position - 1];
+    const snap = controller.getSnapshot();
+    const target = snap.queue[position - 1];
     if (target && target.requestedBy !== member.id) {
       const settings = getGuildSettings(ctx.db, guildId);
-      if (!hasDjAccess(member, vc, settings)) {
+      if (
+        !hasDjAccess(member, settings, {
+          channel: vc,
+          sessionDjUserId: snap.sessionDjUserId,
+          ownsTarget: false,
+        })
+      ) {
         await interaction.reply({
           content: 'You can only remove tracks you requested (or hold DJ/Admin access).',
           flags: MessageFlags.Ephemeral,
@@ -229,8 +236,15 @@ export const clearCommand: SlashCommandDefinition = {
       return;
     }
 
+    const snap = controller.getSnapshot();
     const settings = getGuildSettings(ctx.db, guildId);
-    requireDjAccess(member, vc, settings, 'clear the queue');
+    const ownsAllQueued =
+      snap.queue.length > 0 && snap.queue.every((track) => track.requestedBy === member.id);
+    requireDjAccess(member, settings, 'clear the queue', {
+      channel: vc,
+      sessionDjUserId: snap.sessionDjUserId,
+      ownsTarget: ownsAllQueued,
+    });
 
     await interaction.deferReply();
     const cleared = await controller.clearQueue();
