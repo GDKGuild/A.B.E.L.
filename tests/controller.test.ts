@@ -598,4 +598,107 @@ describe('GuildAudioController state machine, reaping & circuit breaker', () => 
     await controller.stop();
     expect(controller.getSnapshot().sessionDjUserId).toBeNull();
   });
+
+  function endStream(player: FakeAudioPlayer, playbackDuration = 10_000): void {
+    player.emit(AudioPlayerStatus.Idle, {
+      status: AudioPlayerStatus.Playing,
+      resource: player.lastResource,
+      playbackDuration,
+    });
+  }
+
+  async function startSession(options: Parameters<typeof setupController>[0] = {}) {
+    const session = setupController(options);
+    await session.controller.connect(
+      {
+        channelId: 'vc',
+        guildId: '999999999999999999',
+        adapterCreator: (() => ({})) as unknown as DiscordGatewayAdapterCreator,
+      },
+      'text',
+    );
+    return session;
+  }
+
+  const queueTitles = (controller: GuildAudioController): string[] =>
+    controller.getSnapshot().queue.map((track) => track.title);
+
+  it('resumes a YouTube track once when its stream is cut off, then moves on', async () => {
+    const { controller, fakePlayer, resolvePlayableTarget } = await startSession();
+    await controller.enqueue([makeTrack('1', 'A', 'youtube'), makeTrack('2', 'B', 'youtube')]);
+
+    endStream(fakePlayer);
+    await vi.waitFor(() => expect(resolvePlayableTarget).toHaveBeenCalledTimes(2));
+    expect(resolvePlayableTarget.mock.calls[1]?.[1]).toMatchObject({ forceFresh: true });
+    expect(controller.getSnapshot().currentTrack?.title).toBe('A');
+    await vi.waitFor(() => expect(controller.getState()).toBe('PLAYING'));
+
+    endStream(fakePlayer);
+    await vi.waitFor(() => expect(controller.getSnapshot().currentTrack?.title).toBe('B'));
+    controller.destroy();
+  });
+
+  it('keeps a manual pause when the voice channel empties and refills', async () => {
+    const { controller } = await startSession();
+    await controller.enqueue([makeTrack('1', 'A')]);
+    await controller.pause();
+    controller.handleVoiceChannelOccupancy(0);
+    controller.handleVoiceChannelOccupancy(1);
+    await controller.setVolume(50);
+    expect(controller.getState()).toBe('PAUSED');
+
+    await controller.resume();
+    controller.handleVoiceChannelOccupancy(0);
+    await controller.setVolume(50);
+    expect(controller.getState()).toBe('PAUSED');
+    controller.handleVoiceChannelOccupancy(1);
+    await controller.setVolume(50);
+    expect(controller.getState()).toBe('PLAYING');
+    controller.destroy();
+  });
+
+  it('continues the waiting queue after the circuit breaker trips', async () => {
+    let isDown = true;
+    const { controller } = await startSession({
+      resolveImpl: async (track) => {
+        if (isDown) throw new Error('down');
+        return { kind: 'local', filePath: '/music/x.flac', track, replaygainTrackDb: null };
+      },
+    });
+    const result = await controller.enqueue(
+      ['1', '2', '3', '4', '5'].map((id) => makeTrack(id, `T${id}`)),
+    );
+    expect(result).toMatchObject({ startedNow: false, startFailed: true });
+    await vi.waitFor(() => expect(controller.getState()).toBe('IDLE'));
+    expect(queueTitles(controller)).toEqual(['T4', 'T5']);
+
+    isDown = false;
+    const queued = await controller.enqueue([makeTrack('6', 'T6')]);
+    expect(queued).toMatchObject({ startedNow: false, startFailed: false });
+    expect(controller.getSnapshot().currentTrack?.title).toBe('T4');
+    expect(queueTitles(controller)).toEqual(['T5', 'T6']);
+    controller.destroy();
+  });
+
+  it('keeps skipped tracks in a queue loop without duplicating them on previous', async () => {
+    const { controller } = await startSession();
+    await controller.enqueue([makeTrack('1', 'A'), makeTrack('2', 'B'), makeTrack('3', 'C')]);
+    await controller.setLoopMode('queue');
+
+    await controller.skip(1);
+    expect(queueTitles(controller)).toEqual(['C', 'A']);
+    await controller.previous();
+    expect(controller.getSnapshot().currentTrack?.title).toBe('A');
+    expect(queueTitles(controller)).toEqual(['B', 'C']);
+    await controller.skip(1, { discard: true });
+    expect(queueTitles(controller)).toEqual(['C']);
+    controller.destroy();
+  });
+
+  it('notifies the UI when the bot is removed from voice', async () => {
+    const onDisconnect = vi.fn();
+    const { controller } = await startSession({ onDisconnect });
+    controller.disconnect('Removed from the voice channel.');
+    await vi.waitFor(() => expect(onDisconnect).toHaveBeenCalledOnce());
+  });
 });

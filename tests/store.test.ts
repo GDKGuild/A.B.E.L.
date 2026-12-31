@@ -133,4 +133,21 @@ describe('SQLite store (guild settings, playlists, history)', () => {
     expect(history[0]?.title).toBe('Second Track');
     expect(history[1]?.title).toBe('First Track');
   });
+
+  it('returns more than 20 history entries when asked', () => {
+    ctx = openDatabase(':memory:');
+    for (let i = 0; i < 30; i += 1) {
+      recordPlayHistory(ctx.db, ctx.sqlite, {
+        guildId: '1',
+        sourceType: 'local',
+        originType: 'local',
+        sourceId: '1',
+        title: `T${i}`,
+        artist: 'A',
+        durationMs: 1,
+        requestedBy: '1',
+      });
+    }
+    expect(getPlayHistory(ctx.db, '1', 60)).toHaveLength(30);
+  });
 });

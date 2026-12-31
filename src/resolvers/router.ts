@@ -4,7 +4,7 @@ import type { Logger } from 'pino';
 import type { AbelDb } from '../db/client.js';
 import { searchLocalTracksFts } from '../db/fts.js';
 import type { LocalTrackRow } from '../db/schema.js';
-import { getLocalTrackById } from '../db/store.js';
+import { deleteSpotifyResolution, getLocalTrackById } from '../db/store.js';
 import { ResolverError } from '../errors.js';
 import { assertWithinMusicDirs } from '../library/pathGuard.js';
 import { tokenSimilarity } from '../library/normalizer.js';
@@ -23,6 +23,7 @@ import type { YouTubeResolver, YouTubeVideoMeta, YtdlpCallOptions } from './yout
 const LOCAL_AUTOCOMPLETE_PREFIX = 'local:';
 const AUTO_LOCAL_ACCEPT_THRESHOLD = 0.88;
 const PREFETCHED_URL_MAX_AGE_MS = 10 * 60 * 1000;
+const MAX_UNAVAILABLE_VIDEO_IDS = 1_000;
 
 export interface ResolveTargetOptions extends YtdlpCallOptions {
   forceFresh?: boolean;
@@ -109,7 +110,17 @@ export interface TrackRouterDeps {
 }
 
 export class TrackRouter {
+  private readonly unavailableVideoIds = new Set<string>();
+
   public constructor(private readonly deps: TrackRouterDeps) {}
+
+  private markVideoUnavailable(videoId: string): void {
+    this.unavailableVideoIds.add(videoId);
+    if (this.unavailableVideoIds.size > MAX_UNAVAILABLE_VIDEO_IDS) {
+      const oldest = this.unavailableVideoIds.values().next().value;
+      if (oldest) this.unavailableVideoIds.delete(oldest);
+    }
+  }
 
   public async resolveQuery(
     rawQuery: string,
@@ -283,7 +294,7 @@ export class TrackRouter {
         isrc: track.spotifyIsrc,
         displayUrl: track.displayUrl ?? `https://open.spotify.com/track/${track.spotifyTrackId}`,
       },
-      options,
+      { ...options, excludeVideoIds: this.unavailableVideoIds },
     );
 
     if (match.kind === 'local') {
@@ -366,10 +377,24 @@ export class TrackRouter {
       };
     }
 
-    const streamUrl = await this.deps.youtube.resolveStreamUrl(
-      resolvedTrack.youtubeVideoId,
-      options,
-    );
+    let streamUrl: string;
+    try {
+      streamUrl = await this.deps.youtube.resolveStreamUrl(resolvedTrack.youtubeVideoId, options);
+    } catch (error: unknown) {
+      const canRematch =
+        error instanceof ResolverError &&
+        error.code === 'YOUTUBE_VIDEO_UNAVAILABLE' &&
+        resolvedTrack.spotifyTrackId !== null;
+      if (!canRematch) throw error;
+
+      // Each retry excludes one more dead video, so this ends once the search candidates run out.
+      this.markVideoUnavailable(resolvedTrack.youtubeVideoId);
+      deleteSpotifyResolution(this.deps.db, resolvedTrack.spotifyTrackId!);
+      return this.resolvePlayableTarget(
+        { ...resolvedTrack, playbackSource: 'pending_spotify', youtubeVideoId: null },
+        options,
+      );
+    }
     return {
       kind: 'youtube',
       streamUrl,

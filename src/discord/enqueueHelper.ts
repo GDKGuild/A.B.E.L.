@@ -151,11 +151,13 @@ export async function executeEnqueueTracks(
     const titleDisplay = track.displayUrl
       ? `[${track.title}](<${track.displayUrl}>)`
       : `**${track.title}**`;
-    const actionVerb = enqueueResult.startedNow
-      ? 'Now playing'
-      : req.playNext
-        ? 'Queued next'
-        : `Queued (#${controller.getSnapshot().queue.length})`;
+    const actionVerb = enqueueResult.startFailed
+      ? 'Could not play'
+      : enqueueResult.startedNow
+        ? 'Now playing'
+        : req.playNext
+          ? 'Queued next'
+          : `Queued (#${controller.getSnapshot().queue.length})`;
     lines.push(`${actionVerb}: ${titleDisplay} — ${track.artist} \`[${dur}]\` \`${badge}\``);
   } else {
     const header = req.playlistTitle

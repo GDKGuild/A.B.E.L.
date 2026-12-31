@@ -37,7 +37,8 @@ export const resumeCommand: SlashCommandDefinition = {
     const { guildId } = requireGuildContext(interaction);
     const controller = ctx.audio.get(guildId);
     requireSameVoiceChannel(interaction, controller);
-    if (!controller || !controller.getSnapshot().currentTrack) {
+    const snap = controller?.getSnapshot();
+    if (!controller || !snap || (!snap.currentTrack && snap.queue.length === 0)) {
       await interaction.reply({
         content: 'Nothing is currently playing.',
         flags: MessageFlags.Ephemeral,
@@ -65,7 +66,8 @@ export const skipCommand: SlashCommandDefinition = {
     const { guildId, member } = requireGuildContext(interaction);
     const controller = ctx.audio.get(guildId);
     const vc = requireSameVoiceChannel(interaction, controller);
-    if (!controller || !controller.getSnapshot().currentTrack) {
+    const initial = controller?.getSnapshot();
+    if (!controller || !initial || (!initial.currentTrack && initial.queue.length === 0)) {
       await interaction.reply({
         content: 'Nothing is currently playing.',
         flags: MessageFlags.Ephemeral,
@@ -135,7 +137,7 @@ export const stopCommand: SlashCommandDefinition = {
       // cancel only their song instead of blocking them or wiping other users' tracks.
       if (requestedCurrent && snap.queue.length > 0) {
         await interaction.deferReply();
-        const skipped = await controller.skip(1);
+        const skipped = await controller.skip(1, { discard: true });
         const nextLine = skipped.nextTrack
           ? ` Next up: **${skipped.nextTrack.title}** — ${skipped.nextTrack.artist}`
           : '';

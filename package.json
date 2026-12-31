@@ -16,7 +16,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "lint": "eslint ."
   },
   "dependencies": {
     "@discordjs/opus": "^0.10.0",
@@ -28,17 +29,19 @@
     "drizzle-orm": "^0.45.1",
     "music-metadata": "^11.0.0",
     "pino": "^9.6.0",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.13.0",
     "drizzle-kit": "^0.31.8",
+    "eslint": "^10.17.0",
     "prettier": "^3.5.3",
     "tsup": "^8.4.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",
-    "vitest": "^3.0.9"
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
   },
   "allowScripts": {
     "better-sqlite3@12.11.1": true,
@@ -47,5 +50,8 @@
     "esbuild@0.25.12": true,
     "esbuild@0.27.7": true,
     "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "tar": "^8.2.3"
   }
 }

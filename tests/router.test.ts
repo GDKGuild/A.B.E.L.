@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, type DatabaseContext } from '../src/db/client.js';
 import { localTracks } from '../src/db/schema.js';
 import type { LocalLibraryScanner } from '../src/library/scanner.js';
+import { getCachedSpotifyResolution } from '../src/db/store.js';
+import { ResolverError } from '../src/errors.js';
 import { createLogger } from '../src/logger.js';
-import { TrackRouter } from '../src/resolvers/router.js';
+import { TrackRouter, spotifyMetaToPendingTrackRef } from '../src/resolvers/router.js';
 import type { SpotifyMetadataClient } from '../src/resolvers/spotify.js';
 import type { YouTubeResolver } from '../src/resolvers/youtube.js';
 
@@ -130,5 +132,57 @@ describe('TrackRouter orchestration', () => {
     expect(batch.tracks).toHaveLength(2);
     expect(batch.tracks[0]?.playbackSource).toBe('pending_spotify');
     expect(batch.notice).toContain('100 tracks');
+  });
+
+  it('replaces a cached Spotify match whose video was removed and rejects poor matches', async () => {
+    ctx = openDatabase(':memory:');
+    const video = (videoId: string, title: string, durationMs: number) => ({
+      videoId,
+      title,
+      artist: 'Artist',
+      durationMs,
+      isLive: false,
+      displayUrl: '',
+    });
+    const search = vi.fn(async () => [
+      video('dead', 'Song', 200_000),
+      video('alive', 'Song', 201_000),
+    ]);
+    const router = new TrackRouter({
+      db: ctx.db,
+      sqlite: ctx.sqlite,
+      scanner: {} as never,
+      spotify: {} as never,
+      logger: createLogger('fatal'),
+      youtube: {
+        search,
+        resolveStreamUrl: async (id: string) => {
+          if (id === 'dead') throw new ResolverError('gone', 'gone', 'YOUTUBE_VIDEO_UNAVAILABLE');
+          return `https://stream/${id}`;
+        },
+      } as never,
+    });
+    const pending = spotifyMetaToPendingTrackRef(
+      {
+        spotifyTrackId: 'sp1',
+        title: 'Song',
+        artist: 'Artist',
+        artists: ['Artist'],
+        album: null,
+        durationMs: 200_000,
+        isrc: null,
+        displayUrl: '',
+      },
+      '1',
+    );
+
+    const target = await router.resolvePlayableTarget(pending);
+    expect(target).toMatchObject({ kind: 'youtube', streamUrl: 'https://stream/alive' });
+    expect(getCachedSpotifyResolution(ctx.db, 'sp1')?.youtubeVideoId).toBe('alive');
+
+    search.mockResolvedValue([video('other', 'Unrelated podcast', 3_600_000)]);
+    await expect(
+      router.resolvePlayableTarget({ ...pending, spotifyTrackId: 'sp2', title: 'X', artist: 'Y' }),
+    ).rejects.toThrow(/scored only/);
   });
 });

@@ -170,7 +170,7 @@ async function main(): Promise<void> {
   discordClient = createDiscordClient(commandCtx);
 
   let shuttingDown = false;
-  const shutdown = (signal: string): void => {
+  const shutdown = (signal: string, exitCode = 0): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.info({ signal }, 'Shutting down A.B.E.L. gracefully');
@@ -181,17 +181,19 @@ async function main(): Promise<void> {
     }, 5_000);
     hardExitTimer.unref();
 
-    try {
-      nowPlaying.shutdown();
-      audio.shutdownAll();
-      discordClient?.destroy();
-      dbCtx.close();
-      clearTimeout(hardExitTimer);
-      process.exit(0);
-    } catch (error: unknown) {
-      logger.error({ err: error }, 'Error during graceful shutdown');
-      process.exit(1);
-    }
+    void (async () => {
+      try {
+        nowPlaying.shutdown();
+        audio.shutdownAll();
+        await discordClient?.destroy();
+        dbCtx.close();
+        clearTimeout(hardExitTimer);
+        process.exit(exitCode);
+      } catch (error: unknown) {
+        logger.error({ err: error }, 'Error during graceful shutdown');
+        process.exit(1);
+      }
+    })();
   };
 
   process.on('SIGINT', () => shutdown('SIGINT'));
@@ -201,7 +203,7 @@ async function main(): Promise<void> {
   });
   process.on('uncaughtException', (error: Error) => {
     logger.fatal({ err: error }, 'Uncaught exception');
-    shutdown('uncaughtException');
+    shutdown('uncaughtException', 1);
   });
 
   // Trigger non-blocking initial incremental scan when music directories are configured

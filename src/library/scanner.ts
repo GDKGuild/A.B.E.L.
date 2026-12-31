@@ -41,11 +41,18 @@ export interface ScanOptions {
   concurrency?: number;
 }
 
+interface DiscoveryResult {
+  files: DiscoveredFile[];
+  /** Directories or files that could not be read; their tracks must not be treated as deleted. */
+  unreadablePaths: string[];
+}
+
 async function discoverAudioFiles(
   canonicalRoots: string[],
   logger?: Logger,
-): Promise<DiscoveredFile[]> {
+): Promise<DiscoveryResult> {
   const discovered: DiscoveredFile[] = [];
+  const unreadablePaths: string[] = [];
   const visitedDirs = new Set<string>();
   const seenFiles = new Set<string>();
 
@@ -55,6 +62,7 @@ async function discoverAudioFiles(
       realDir = await fsp.realpath(dirPath);
     } catch (error: unknown) {
       logger?.warn({ dirPath, err: error }, 'Unable to resolve directory during library scan');
+      unreadablePaths.push(dirPath);
       return;
     }
 
@@ -74,6 +82,7 @@ async function discoverAudioFiles(
       entries = await fsp.readdir(realDir, { withFileTypes: true });
     } catch (error: unknown) {
       logger?.warn({ realDir, err: error }, 'Unable to read directory during library scan');
+      unreadablePaths.push(realDir);
       return;
     }
 
@@ -137,6 +146,7 @@ async function discoverAudioFiles(
         }
       } catch (error: unknown) {
         logger?.warn({ fullPath, err: error }, 'Failed to stat audio file during scan');
+        unreadablePaths.push(fullPath);
       }
     }
   }
@@ -145,21 +155,23 @@ async function discoverAudioFiles(
     await walk(root);
   }
 
-  return discovered;
+  return { files: discovered, unreadablePaths };
 }
 
 async function extractTrackRow(file: DiscoveredFile): Promise<NewLocalTrackRow> {
   const fallback = parseFilenameFallback(file.realPath);
   const metadata = await parseFile(file.realPath, { duration: true, skipCovers: true });
 
-  const title = metadata.common.title?.trim() || fallback.title;
-  const artist =
+  // Search queries are NFC, so tags and file names written as NFD (common on macOS) must match.
+  const title = (metadata.common.title?.trim() || fallback.title).normalize('NFC');
+  const artist = (
     metadata.common.artist?.trim() ||
     metadata.common.artists?.filter(Boolean).join(', ') ||
-    fallback.artist;
-  const albumArtist = metadata.common.albumartist?.trim() || null;
-  const album = metadata.common.album?.trim() || null;
-  const genre = metadata.common.genre?.[0]?.trim() || null;
+    fallback.artist
+  ).normalize('NFC');
+  const albumArtist = metadata.common.albumartist?.trim().normalize('NFC') || null;
+  const album = metadata.common.album?.trim().normalize('NFC') || null;
+  const genre = metadata.common.genre?.[0]?.trim().normalize('NFC') || null;
   const isrcRaw = metadata.common.isrc?.[0]?.trim().toUpperCase();
   const isrc = isrcRaw && isrcRaw.length > 0 ? isrcRaw : null;
 
@@ -253,6 +265,17 @@ export class LocalLibraryScanner {
     return this.canonicalRoots;
   }
 
+  private areAllMusicDirsAvailable(): boolean {
+    return this.musicDirs.every((dir) => {
+      try {
+        return fs.statSync(dir).isDirectory();
+      } catch (error: unknown) {
+        this.logger.debug({ dir, err: error }, 'Music directory is unavailable');
+        return false;
+      }
+    });
+  }
+
   public scan(options: ScanOptions = {}): Promise<ScanReport> {
     if (this.scanInFlight) {
       return this.scanInFlight;
@@ -281,7 +304,8 @@ export class LocalLibraryScanner {
         ]),
       );
 
-      const discovered = await discoverAudioFiles(roots, this.logger);
+      const { files: discovered, unreadablePaths } = await discoverAudioFiles(roots, this.logger);
+      const allDirsAvailable = this.areAllMusicDirsAvailable();
       const discoveredKeys = new Set<string>();
       const toParse: Array<{ file: DiscoveredFile; isUpdate: boolean }> = [];
       let skipped = 0;
@@ -303,10 +327,24 @@ export class LocalLibraryScanner {
       }
 
       const removedIds: number[] = [];
+      let retained = 0;
       for (const [key, existing] of existingByPath.entries()) {
-        if (!discoveredKeys.has(key)) {
-          removedIds.push(existing.id);
+        if (discoveredKeys.has(key)) continue;
+        // An offline drive or unreadable folder is not proof that its files were deleted.
+        const isUnverifiable =
+          isPathWithinRoots(existing.file_path, unreadablePaths) ||
+          (!allDirsAvailable && !isPathWithinRoots(existing.file_path, roots));
+        if (isUnverifiable) {
+          retained += 1;
+          continue;
         }
+        removedIds.push(existing.id);
+      }
+      if (retained > 0) {
+        this.logger.warn(
+          { retained },
+          'Kept indexed tracks whose music folder is currently unavailable',
+        );
       }
 
       let errors = 0;

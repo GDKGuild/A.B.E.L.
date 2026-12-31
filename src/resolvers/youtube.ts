@@ -138,6 +138,8 @@ export class PrioritySemaphore {
 
 const MAX_STDOUT_BYTES = 4 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
+const VIDEO_UNAVAILABLE_PATTERN =
+  /video (?:is )?(?:unavailable|not available|private)|private video|has been removed|account .*terminated|copyright/i;
 
 function buildJsRuntimeArg(runtime: string): string {
   if (runtime === 'node') {
@@ -184,7 +186,8 @@ function terminateChildTree(child: ChildProcess, logger: Logger): void {
   try {
     child.kill('SIGTERM');
     setTimeout(() => {
-      if (child.exitCode === null && !child.killed) {
+      // child.killed only means a signal was sent, so check that the process actually exited.
+      if (child.exitCode === null && child.signalCode === null) {
         try {
           child.kill('SIGKILL');
         } catch (killErr: unknown) {
@@ -423,7 +426,9 @@ export class YouTubeResolver {
                 new ResolverError(
                   `yt-dlp exited with code ${code}: ${stderr}`,
                   userMessage,
-                  'YOUTUBE_EXTRACTION_FAILED',
+                  !isBotCheck && VIDEO_UNAVAILABLE_PATTERN.test(stderr)
+                    ? 'YOUTUBE_VIDEO_UNAVAILABLE'
+                    : 'YOUTUBE_EXTRACTION_FAILED',
                 ),
               );
               return;

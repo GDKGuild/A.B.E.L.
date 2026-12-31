@@ -204,9 +204,9 @@ export const moveCommand: SlashCommandDefinition = {
         .setMinValue(1),
     ),
   async execute(interaction, ctx) {
-    const { guildId } = requireGuildContext(interaction);
+    const { guildId, member } = requireGuildContext(interaction);
     const controller = ctx.audio.get(guildId);
-    requireSameVoiceChannel(interaction, controller);
+    const vc = requireSameVoiceChannel(interaction, controller);
     if (!controller) {
       await interaction.reply({ content: 'Queue is empty.', flags: MessageFlags.Ephemeral });
       return;
@@ -214,6 +214,13 @@ export const moveCommand: SlashCommandDefinition = {
 
     const from = interaction.options.getInteger('from', true);
     const to = interaction.options.getInteger('to', true);
+    const snap = controller.getSnapshot();
+    const affected = snap.queue.slice(Math.min(from, to) - 1, Math.max(from, to));
+    requireDjAccess(member, getGuildSettings(ctx.db, guildId), "reorder other members' tracks", {
+      channel: vc,
+      sessionDjUserId: snap.sessionDjUserId,
+      ownsTarget: affected.every((track) => track.requestedBy === member.id),
+    });
     await interaction.deferReply();
     const moved = await controller.move(from, to);
     await interaction.editReply(`Moved **${moved.title}** from #${from} to #${to}.`);

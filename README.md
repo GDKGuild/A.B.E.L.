@@ -119,6 +119,7 @@ In addition to `/play` (which accepts local autocomplete picks, plain queries, Y
 
 ```bash
 npx tsc --noEmit
+npm run lint
 npx vitest run
 npm run build
 npm run format:check

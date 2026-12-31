@@ -80,8 +80,8 @@ export class GuildAudioManager {
     // Bot itself was moved or disconnected
     if (newState.id === botUserId) {
       if (!newState.channelId) {
-        controller.destroy();
         this.controllers.delete(guildId);
+        controller.disconnect('Removed from the voice channel.');
         return;
       }
       if (oldState.channelId !== newState.channelId) {

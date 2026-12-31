@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase, type DatabaseContext } from '../src/db/client.js';
 import { searchLocalTracksFts } from '../src/db/fts.js';
 import { LocalLibraryScanner } from '../src/library/scanner.js';
+import { findSavedLocalTrack } from '../src/db/store.js';
 import { createLogger } from '../src/logger.js';
 
 /** Generates a valid silent 16-bit mono 44.1kHz PCM WAV file of `durationSec` seconds. */
@@ -83,5 +84,32 @@ describe('Incremental local library scanner', () => {
     expect(afterDelete.removed).toBe(1);
     expect(afterDelete.totalTracks).toBe(0);
     expect(searchLocalTracksFts(ctx.sqlite, 'aerodynamic', 5)).toHaveLength(0);
+  });
+
+  it('keeps tracks while a music folder is offline and relinks playlists after re-indexing', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'abel-scan-'));
+    tempDirs.push(base);
+    const root = path.join(base, 'music');
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(root, 'A - One.wav'), buildSilentWav(1));
+
+    ctx = openDatabase(':memory:');
+    const scanner = new LocalLibraryScanner([root], ctx.db, ctx.sqlite, createLogger('fatal'));
+    await scanner.scan();
+
+    fs.renameSync(root, `${root}-offline`);
+    const offline = await scanner.scan();
+    expect(offline).toMatchObject({ removed: 0, totalTracks: 1 });
+    fs.renameSync(`${root}-offline`, root);
+
+    const original = searchLocalTracksFts(ctx.sqlite, 'one', 1)[0]!.track;
+    ctx.sqlite.prepare('DELETE FROM local_tracks').run();
+    await scanner.scan();
+    const relinked = findSavedLocalTrack(ctx.db, {
+      sourceId: String(original.id),
+      sourcePath: original.filePath,
+    });
+    expect(relinked?.id).not.toBe(original.id);
+    expect(relinked?.filePath).toBe(original.filePath);
   });
 });

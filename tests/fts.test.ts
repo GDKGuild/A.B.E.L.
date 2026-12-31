@@ -86,4 +86,17 @@ describe('SQLite FTS5 query sanitizer & search triggers', () => {
       searchLocalTracksFts(dbCtx.sqlite, 'daft "punk" OR NOT NEAR(faster) -title:bar^2', 5),
     ).not.toThrow();
   });
+
+  it('finds exact titles in scripts whose letters decompose under NFKD', () => {
+    ctx = openDatabase(':memory:');
+    const insert = ctx.sqlite.prepare(
+      `INSERT INTO local_tracks (file_path, mtime_ms, file_size, title, artist, duration_ms,
+         normalized_title, normalized_artist, indexed_at)
+       VALUES (?, 1, 1, ?, 'artist', 1000, 'x', 'x', 1)`,
+    );
+    for (const title of ['사랑', 'ガラス', 'Чайковский', 'हिन्दी', 'Björk']) {
+      insert.run(`/music/${title}`, title);
+      expect(searchLocalTracksFts(ctx.sqlite, title), title).toHaveLength(1);
+    }
+  });
 });

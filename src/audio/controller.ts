@@ -89,6 +89,12 @@ const DEFAULT_PREWARM_SETTLE_DELAY_MS = 1_500;
 const DEFAULT_PREROLL_LEAD_MS = 8_000;
 const PREWARM_MAX_AGE_MS = 10 * 60 * 1000;
 const PREROLL_MAX_AGE_MS = 60_000;
+/** A stream ending at least this far before the track's known end counts as cut off. */
+const PREMATURE_END_TOLERANCE_MS = 5_000;
+/** A resumed stream that played this long earns another resume if it is cut off again. */
+const RETRY_RESET_PLAYBACK_MS = 30_000;
+const STREAM_FAILURE_PATTERN =
+  /i\/o error|ends prematurely|connection|timed out|http error|server returned|tls/i;
 
 function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
@@ -141,6 +147,7 @@ export class GuildAudioController {
   private suppressPlayerIdle = false;
   private consecutiveFailures = 0;
   private retriedCurrentTrack = false;
+  private pausedForEmptyVc = false;
 
   private prewarmed: { uid: string; target: ResolvedPlaybackTarget; cachedAt: number } | null =
     null;
@@ -249,6 +256,7 @@ export class GuildAudioController {
         return;
       }
       const capturedGen = this.playbackGeneration;
+      const playedMs = 'playbackDuration' in oldState ? oldState.playbackDuration : 0;
       const failedBeforeAudio =
         oldState.status === AudioPlayerStatus.Buffering ||
         (oldState.status === AudioPlayerStatus.Playing && oldState.playbackDuration === 0);
@@ -260,13 +268,30 @@ export class GuildAudioController {
         if (capturedGen !== this.playbackGeneration || !this.currentTrack) {
           return;
         }
-        if (failedBeforeAudio) {
+        const resumedPastEnd =
+          failedBeforeAudio &&
+          this.retriedCurrentTrack &&
+          this.baseOffsetMs > 0 &&
+          this.currentTrack.origin === 'spotify';
+        if (failedBeforeAudio && !resumedPastEnd) {
           const stderr = this.activeFfmpeg?.getRecentStderr();
           const detail = stderr
             ? `Audio stream ended before playback started: ${stderr}`
             : 'Audio stream ended before playback started.';
           await this.handleTrackError(
             new PlaybackError(detail, 'Audio stream ended unexpectedly before playback began.'),
+          );
+          return;
+        }
+        if (!failedBeforeAudio && this.wasStreamCutOff(playedMs)) {
+          if (playedMs >= RETRY_RESET_PLAYBACK_MS) {
+            this.retriedCurrentTrack = false;
+          }
+          await this.handleTrackError(
+            new PlaybackError(
+              'Audio stream was cut off before the track ended',
+              'The audio stream was cut off before the track ended.',
+            ),
           );
           return;
         }
@@ -300,6 +325,22 @@ export class GuildAudioController {
         );
       });
     });
+  }
+
+  /** FFmpeg exits cleanly when a remote stream drops, so compare the audio played to the track length. */
+  private wasStreamCutOff(playedMs: number): boolean {
+    const track = this.currentTrack;
+    if (!track || track.playbackSource !== 'youtube' || track.isLive || track.durationMs <= 0) {
+      return false;
+    }
+    if (track.durationMs - this.baseOffsetMs - playedMs <= PREMATURE_END_TOLERANCE_MS) {
+      return false;
+    }
+    // Spotify durations can differ from the matched video, so those also need FFmpeg evidence.
+    return (
+      track.origin === 'youtube' ||
+      STREAM_FAILURE_PATTERN.test(this.activeFfmpeg?.getRecentStderr() ?? '')
+    );
   }
 
   public getVoiceChannelId(): string | null {
@@ -437,7 +478,7 @@ export class GuildAudioController {
   public enqueue(
     tracks: TrackRef[],
     options: { playNext?: boolean; textChannelId?: string } = {},
-  ): Promise<{ added: number; dropped: number; startedNow: boolean }> {
+  ): Promise<{ added: number; dropped: number; startedNow: boolean; startFailed: boolean }> {
     return this.runExclusive(async () => {
       if (options.textChannelId) {
         this.textChannelId = options.textChannelId;
@@ -459,21 +500,26 @@ export class GuildAudioController {
       const dropped = tracks.length - accepted.length;
 
       if (accepted.length === 0) {
-        return { added: 0, dropped, startedNow: false };
+        return { added: 0, dropped, startedNow: false, startFailed: false };
       }
 
       this.clearIdleTimer();
 
       if (startsImmediately) {
-        const [first, ...rest] = accepted;
-        if (!this.sessionDjUserId && first) {
-          this.sessionDjUserId = first.requestedBy;
-        }
-        if (rest.length > 0) {
-          this.queue.push(...rest);
-        }
-        await this.startTrack(first!, 0);
-        return { added: accepted.length, dropped, startedNow: true };
+        const requested = accepted[0]!;
+        this.sessionDjUserId ??= requested.requestedBy;
+        // Tracks can still be waiting here after the failure circuit breaker stopped playback.
+        this.queue = options.playNext ? [...accepted, ...this.queue] : [...this.queue, ...accepted];
+        const first = this.queue.shift()!;
+        await this.startTrack(first, 0);
+        const isPlayingFirst =
+          this.getState() === 'PLAYING' && this.currentTrack?.uid === first.uid;
+        return {
+          added: accepted.length,
+          dropped,
+          startedNow: isPlayingFirst && first.uid === requested.uid,
+          startFailed: !isPlayingFirst && first.uid === requested.uid,
+        };
       }
 
       if (options.playNext) {
@@ -484,7 +530,7 @@ export class GuildAudioController {
       }
 
       this.schedulePrewarmIfEligible();
-      return { added: accepted.length, dropped, startedNow: false };
+      return { added: accepted.length, dropped, startedNow: false, startFailed: false };
     });
   }
 
@@ -510,6 +556,12 @@ export class GuildAudioController {
 
   public resume(): Promise<boolean> {
     return this.runExclusive(async () => {
+      if (this.state === 'IDLE' && !this.currentTrack) {
+        const next = this.queue.shift();
+        if (!next) return false;
+        await this.startTrack(next, 0);
+        return true;
+      }
       if (this.state !== 'PAUSED') return false;
       const resumed = this.player.unpause();
       if (resumed) {
@@ -535,16 +587,20 @@ export class GuildAudioController {
     }
   }
 
+  /** With queue loop on, skipped tracks go to the back unless `discard` is set. */
   public skip(
     count = 1,
-    options: { keepPlayingIfEmpty?: boolean } = {},
+    options: { keepPlayingIfEmpty?: boolean; discard?: boolean } = {},
   ): Promise<{ skippedCount: number; nextTrack: TrackRef | null }> {
     if (!options.keepPlayingIfEmpty) {
       this.abortPendingResolution();
     }
     return this.runExclusive(async () => {
       if (!this.currentTrack) {
-        return { skippedCount: 0, nextTrack: null };
+        const waiting = this.queue.shift();
+        if (!waiting) return { skippedCount: 0, nextTrack: null };
+        await this.startTrack(waiting, 0);
+        return { skippedCount: 0, nextTrack: this.currentTrack };
       }
       if (options.keepPlayingIfEmpty && this.queue.length === 0) {
         return { skippedCount: 0, nextTrack: null };
@@ -558,6 +614,9 @@ export class GuildAudioController {
       this.pushPreviousTrack(outgoing);
       for (const dropped of droppedTracks) {
         this.pushPreviousTrack(dropped);
+      }
+      if (this.loopMode === 'queue' && !options.discard) {
+        this.queue.push(outgoing, ...droppedTracks);
       }
 
       const next = this.queue.shift() ?? null;
@@ -597,7 +656,8 @@ export class GuildAudioController {
 
       const prev = this.previousTracks.pop()!;
       const outgoing = this.currentTrack;
-      this.queue.unshift(outgoing);
+      // Queue loop already re-added the previous track to the back of the queue.
+      this.queue = [outgoing, ...this.queue.filter((track) => track.uid !== prev.uid)];
       this.invalidatePrewarm(prev.uid);
       await this.startTrack(prev, 0);
       return this.currentTrack;
@@ -783,12 +843,15 @@ export class GuildAudioController {
       if (this.emptyVcTimer) {
         clearTimeout(this.emptyVcTimer);
         this.emptyVcTimer = null;
-        void this.resume().catch((err: unknown) => {
-          this.deps.logger.debug(
-            { guildId: this.guildId, err },
-            'Failed to auto-resume on user rejoin',
-          );
-        });
+        if (this.pausedForEmptyVc) {
+          this.pausedForEmptyVc = false;
+          void this.resume().catch((err: unknown) => {
+            this.deps.logger.debug(
+              { guildId: this.guildId, err },
+              'Failed to auto-resume on user rejoin',
+            );
+          });
+        }
       }
       return;
     }
@@ -798,6 +861,7 @@ export class GuildAudioController {
     }
 
     if (this.state === 'PLAYING') {
+      this.pausedForEmptyVc = true;
       void this.pause().catch((err: unknown) => {
         this.deps.logger.debug({ guildId: this.guildId, err }, 'Failed to auto-pause on empty VC');
       });
@@ -843,6 +907,11 @@ export class GuildAudioController {
     this.abortPendingResolution();
     this.cleanupAllResources();
     this.state = 'DISCONNECTED';
+  }
+
+  public disconnect(reason: string): void {
+    this.destroy();
+    this.emitUi('onDisconnect', () => this.deps.callbacks?.onDisconnect?.(this.guildId, reason));
   }
 
   private async startTrack(track: TrackRef, seekMs: number, isRetry = false): Promise<void> {
@@ -1095,6 +1164,7 @@ export class GuildAudioController {
     const noticeChannel = this.textChannelId;
 
     if (this.consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+      this.consecutiveFailures = 0;
       this.invalidatePrewarm();
       this.currentTrack = null;
       this.state = 'IDLE';
@@ -1104,7 +1174,7 @@ export class GuildAudioController {
         this.deps.callbacks?.onNotice?.(
           this.guildId,
           noticeChannel,
-          `Stopped advancing after ${MAX_CONSECUTIVE_FAILURES} consecutive playback failures (last error on **${track.title}**: ${reason}).`,
+          `Stopped advancing after ${MAX_CONSECUTIVE_FAILURES} consecutive playback failures (last error on **${track.title}**: ${reason}).${this.queue.length > 0 ? ' Use `/resume` to continue the queue.' : ''}`,
         ),
       );
       this.emitUi('onTrackStateChange', () =>
@@ -1379,6 +1449,7 @@ export class GuildAudioController {
   private stopActivePlayback(preserveNextUid?: string): void {
     this.abortPendingResolution();
     this.playbackGeneration += 1;
+    this.pausedForEmptyVc = false;
     this.invalidatePrewarm(preserveNextUid);
     this.suppressPlayerIdle = true;
     try {

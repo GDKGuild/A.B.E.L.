@@ -7,6 +7,7 @@ export type ErrorCode =
   | 'URL_BLOCKED'
   | 'SPOTIFY_UNAVAILABLE'
   | 'YOUTUBE_EXTRACTION_FAILED'
+  | 'YOUTUBE_VIDEO_UNAVAILABLE'
   | 'PLAYBACK_ERROR'
   | 'VOICE_CONNECTION_FAILED'
   | 'AUTHORIZATION_ERROR';
@@ -68,7 +69,8 @@ export class ResolverError extends AbelError {
       | 'RESOLVER_ERROR'
       | 'URL_BLOCKED'
       | 'SPOTIFY_UNAVAILABLE'
-      | 'YOUTUBE_EXTRACTION_FAILED' = 'RESOLVER_ERROR',
+      | 'YOUTUBE_EXTRACTION_FAILED'
+      | 'YOUTUBE_VIDEO_UNAVAILABLE' = 'RESOLVER_ERROR',
     cause?: unknown,
   ) {
     super(message, { code, userMessage, cause });

@@ -559,7 +559,7 @@ export class NowPlayingManager {
         break;
       case 'stop':
         if (stopCancelsOwnTrackOnly) {
-          await controller.skip(1);
+          await controller.skip(1, { discard: true });
           await interaction.followUp({
             content: 'Canceled your track (other users still have songs queued).',
             flags: MessageFlags.Ephemeral,

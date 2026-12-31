@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import {
   deletePlaylist,
+  findSavedLocalTrack,
   getGuildSettings,
   getLocalTrackById,
   listPlaylists,
@@ -12,7 +13,9 @@ import {
 import { AuthorizationError } from '../../errors.js';
 import { localRowToTrackRef } from '../../resolvers/router.js';
 import type { TrackRef } from '../../resolvers/types.js';
+import type { AbelDb } from '../../db/client.js';
 import type { SlashCommandDefinition } from '../context.js';
+import { joinLinesWithin } from '../format.js';
 import {
   hasExplicitDjRole,
   isAdmin,
@@ -20,11 +23,14 @@ import {
   requireSameVoiceChannel,
 } from '../permissions.js';
 
-function trackRefToPlaylistItem(track: TrackRef): NewPlaylistItemInput | null {
+const MAX_EMBED_DESCRIPTION = 4_096;
+
+function trackRefToPlaylistItem(db: AbelDb, track: TrackRef): NewPlaylistItemInput | null {
   if (track.origin === 'local' && track.localTrackId !== null) {
     return {
       sourceType: 'local',
       sourceId: String(track.localTrackId),
+      sourcePath: getLocalTrackById(db, track.localTrackId)?.filePath ?? null,
       title: track.title,
       artist: track.artist,
       durationMs: track.durationMs,
@@ -120,7 +126,7 @@ export const playlistCommand: SlashCommandDefinition = {
       }
 
       const items = allTracks
-        .map(trackRefToPlaylistItem)
+        .map((track) => trackRefToPlaylistItem(ctx.db, track))
         .filter((item): item is NewPlaylistItemInput => item !== null);
 
       const saved = savePlaylist(ctx.db, ctx.sqlite, guildId, name, member.id, items);
@@ -148,8 +154,7 @@ export const playlistCommand: SlashCommandDefinition = {
 
       for (const item of loaded.items) {
         if (item.sourceType === 'local') {
-          const id = Number.parseInt(item.sourceId, 10);
-          const row = Number.isInteger(id) ? getLocalTrackById(ctx.db, id) : undefined;
+          const row = findSavedLocalTrack(ctx.db, item);
           if (!row) {
             missingLocal += 1;
             continue;
@@ -259,7 +264,7 @@ export const playlistCommand: SlashCommandDefinition = {
       const embed = new EmbedBuilder()
         .setColor(0x5865f2)
         .setTitle(`Saved Playlists (${playlists.length})`)
-        .setDescription(lines.join('\n'));
+        .setDescription(joinLinesWithin(lines, MAX_EMBED_DESCRIPTION));
 
       await interaction.reply({ embeds: [embed] });
       return;

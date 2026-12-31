@@ -180,7 +180,8 @@ export function spawnFfmpegPipeline(
       }
 
       const forceTimer = setTimeout(() => {
-        if (child.exitCode === null && !child.killed) {
+        // child.killed only means a signal was sent, so check that the process actually exited.
+        if (child.exitCode === null && child.signalCode === null) {
           try {
             child.kill('SIGKILL');
           } catch (error: unknown) {

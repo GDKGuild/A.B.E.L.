@@ -91,6 +91,7 @@ export const savedPlaylistItems = sqliteTable(
     position: integer('position').notNull(),
     sourceType: text('source_type', { enum: ['local', 'youtube', 'spotify'] }).notNull(),
     sourceId: text('source_id').notNull(),
+    sourcePath: text('source_path'),
     title: text('title').notNull(),
     artist: text('artist').notNull(),
     durationMs: integer('duration_ms').notNull(),

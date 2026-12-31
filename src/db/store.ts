@@ -47,6 +47,8 @@ export interface PlaylistSummary {
 export interface NewPlaylistItemInput {
   sourceType: 'local' | 'youtube' | 'spotify';
   sourceId: string;
+  /** File path of a local track; survives re-indexing, unlike its row ID. */
+  sourcePath?: string | null;
   title: string;
   artist: string;
   durationMs: number;
@@ -101,6 +103,22 @@ export function updateGuildSettings(
 
 export function getLocalTrackById(db: AbelDb, id: number): LocalTrackRow | undefined {
   return db.select().from(localTracks).where(eq(localTracks.id, id)).get();
+}
+
+export function findSavedLocalTrack(
+  db: AbelDb,
+  item: Pick<SavedPlaylistItemRow, 'sourceId' | 'sourcePath'>,
+): LocalTrackRow | undefined {
+  if (item.sourcePath) {
+    const byPath = db
+      .select()
+      .from(localTracks)
+      .where(eq(localTracks.filePath, item.sourcePath))
+      .get();
+    if (byPath) return byPath;
+  }
+  const id = Number.parseInt(item.sourceId, 10);
+  return Number.isInteger(id) ? getLocalTrackById(db, id) : undefined;
 }
 
 export function getLocalTrackCount(sqlite: Database.Database): number {
@@ -250,6 +268,10 @@ export function getCachedSpotifyResolution(
   return row;
 }
 
+export function deleteSpotifyResolution(db: AbelDb, spotifyTrackId: string): void {
+  db.delete(spotifyResolutions).where(eq(spotifyResolutions.spotifyTrackId, spotifyTrackId)).run();
+}
+
 export function upsertSpotifyResolution(
   db: AbelDb,
   record: typeof spotifyResolutions.$inferInsert,
@@ -272,6 +294,7 @@ export function upsertSpotifyResolution(
 }
 
 const MAX_HISTORY_PER_GUILD = 500;
+const MAX_HISTORY_QUERY = 200;
 
 export function recordPlayHistory(
   db: AbelDb,
@@ -303,7 +326,7 @@ export function recordPlayHistory(
 }
 
 export function getPlayHistory(db: AbelDb, guildId: string, limit = 10): PlayHistoryRow[] {
-  const safeLimit = Math.max(1, Math.min(20, Math.trunc(limit)));
+  const safeLimit = Math.max(1, Math.min(MAX_HISTORY_QUERY, Math.trunc(limit)));
   return db
     .select()
     .from(playHistory)
@@ -368,6 +391,7 @@ export function savePlaylist(
           position: idx,
           sourceType: item.sourceType,
           sourceId: item.sourceId,
+          sourcePath: item.sourcePath ?? null,
           title: item.title,
           artist: item.artist,
           durationMs: item.durationMs,

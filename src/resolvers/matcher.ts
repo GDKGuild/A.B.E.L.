@@ -23,6 +23,9 @@ import type { YouTubeResolver, YouTubeVideoMeta, YtdlpCallOptions } from './yout
 
 const YOUTUBE_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const LOCAL_FTS_ACCEPT_THRESHOLD = 0.85;
+/** A close duration alone scores 0.25, which keeps matches whose title is in another script. */
+const YOUTUBE_ACCEPT_THRESHOLD = 0.25;
+const YOUTUBE_CACHE_THRESHOLD = 0.5;
 
 export interface LocalMatchResult {
   track: LocalTrackRow;
@@ -201,7 +204,7 @@ export async function resolveSpotifyTrackToAudio(
     logger: Logger;
   },
   track: SpotifyTrackMeta,
-  options: YtdlpCallOptions = {},
+  options: YtdlpCallOptions & { excludeVideoIds?: ReadonlySet<string> } = {},
 ): Promise<SpotifyAudioMatch> {
   const now = Date.now();
   const cached = getCachedSpotifyResolution(deps.db, track.spotifyTrackId, now);
@@ -269,7 +272,9 @@ export async function resolveSpotifyTrackToAudio(
   // Stage 2: YouTube audio-weighted fallback
   const primaryArtist = track.artists[0] ?? track.artist;
   const searchQuery = `${primaryArtist} - ${track.title} audio`;
-  const ytCandidates = await deps.youtube.search(searchQuery, 5, options);
+  const ytCandidates = (await deps.youtube.search(searchQuery, 5, options)).filter(
+    (candidate) => !options.excludeVideoIds?.has(candidate.videoId),
+  );
 
   if (ytCandidates.length === 0) {
     throw new ResolverError(
@@ -291,19 +296,28 @@ export async function resolveSpotifyTrackToAudio(
     }
   }
 
+  if (bestScore < YOUTUBE_ACCEPT_THRESHOLD) {
+    throw new ResolverError(
+      `Best YouTube match for Spotify track ${track.spotifyTrackId} scored only ${bestScore.toFixed(3)}`,
+      `Could not find a good YouTube match for "${track.artist} - ${track.title}".`,
+    );
+  }
+
   const normalizedConfidence = Math.max(0, Math.min(1, Number(bestScore.toFixed(3))));
   const matchMethod: MatchMethod = 'yt_search';
 
-  upsertSpotifyResolution(deps.db, {
-    spotifyTrackId: track.spotifyTrackId,
-    resolvedType: 'youtube',
-    localTrackId: null,
-    youtubeVideoId: bestVideo.videoId,
-    matchMethod,
-    confidence: normalizedConfidence,
-    resolvedAt: now,
-    expiresAt: now + YOUTUBE_CACHE_TTL_MS,
-  });
+  if (normalizedConfidence >= YOUTUBE_CACHE_THRESHOLD) {
+    upsertSpotifyResolution(deps.db, {
+      spotifyTrackId: track.spotifyTrackId,
+      resolvedType: 'youtube',
+      localTrackId: null,
+      youtubeVideoId: bestVideo.videoId,
+      matchMethod,
+      confidence: normalizedConfidence,
+      resolvedAt: now,
+      expiresAt: now + YOUTUBE_CACHE_TTL_MS,
+    });
+  }
 
   deps.logger.debug(
     {

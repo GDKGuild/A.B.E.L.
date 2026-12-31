@@ -11,9 +11,11 @@ const MAX_FTS_TOKENS = 8;
 export function buildSafeFtsQuery(rawQuery: string): string | null {
   // Strip FTS5 syntax punctuation so user text can never cause a MATCH parse error.
   const cleaned = rawQuery
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .normalize('NFD')
+    // The unicode61 tokenizer folds diacritics only on Latin letters, so other scripts keep theirs.
+    .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
     .trim();
 
   if (!cleaned) {

@@ -72,6 +72,22 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
 }
 
+/** Joins as many whole lines as fit in `maxLength`, noting how many were left out. */
+export function joinLinesWithin(lines: string[], maxLength: number): string {
+  const full = lines.join('\n');
+  if (full.length <= maxLength) return full;
+
+  const kept: string[] = [];
+  let length = 0;
+  for (const line of lines) {
+    const suffix = `…and ${lines.length - kept.length} more`;
+    if (length + line.length + 1 + suffix.length > maxLength) break;
+    kept.push(line);
+    length += line.length + 1;
+  }
+  return [...kept, `…and ${lines.length - kept.length} more`].join('\n');
+}
+
 export function truncate(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
   if (maxLength <= 1) return text.slice(0, maxLength);

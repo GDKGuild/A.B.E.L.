@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import {
+  joinLinesWithin,
   buildProgressBar,
   formatBytes,
   formatDuration,
@@ -66,5 +67,13 @@ describe('Formatting helpers and environment config validation', () => {
         SPOTIFY_CLIENT_ID: 'only-id-set',
       }),
     ).toThrow(ConfigError);
+  });
+
+  it('fits long lists inside a length limit', () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `playlist ${i}`.padEnd(80, '.'));
+    const joined = joinLinesWithin(lines, 4_096);
+    expect(joined.length).toBeLessThanOrEqual(4_096);
+    expect(joined).toMatch(/…and \d+ more$/);
+    expect(joinLinesWithin(['a', 'b'], 10)).toBe('a\nb');
   });
 });
